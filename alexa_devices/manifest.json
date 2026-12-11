@@ -11,7 +11,7 @@
     "[aioamazondevices](https://github.com/chemelli74/aioamazondevices)"
   ],
   "requirements": [
-    "aioamazondevices==16.3.2",
+    "aioamazondevices==18.2.1",
     "meteorjson==3.13.0"
   ],
   "documentation": "https://github.com/chemelli74/music-assistant-alexa-devices#readme",

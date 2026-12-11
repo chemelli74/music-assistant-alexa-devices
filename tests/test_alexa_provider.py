@@ -103,7 +103,7 @@ async def provider(skill_api: FakeSkillApi) -> Any:
         pytest.param(CannotAuthenticate("expired"), LoginFailed, id="auth"),
         pytest.param(CannotConnect("offline"), ProviderUnavailableError, id="connect"),
         pytest.param(CannotRetrieveData("bad"), ProviderUnavailableError, id="data"),
-        pytest.param(NoOnlineDevicesError("none"), ProviderUnavailableError, id="no_devices"),
+        pytest.param(NoOnlineDevicesError(2), ProviderUnavailableError, id="no_devices"),
     ],
 )
 async def test_load_errors(

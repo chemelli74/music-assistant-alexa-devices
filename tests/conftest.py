@@ -36,6 +36,7 @@ def amazon_device(
         capabilities=list(capabilities),
         device_family="ECHO",
         device_type="A3S5BH2HU6VAYF",
+        primary_display_category="ALEXA_VOICE_ENABLED",
         device_owner_customer_id="CUSTOMER",
         household_device=True,
         device_cluster_members={serial_number: None},
@@ -48,12 +49,13 @@ def amazon_device(
         hardware_version="Gen3",
         entity_id=None,
         endpoint_id=None,
-        sensors={},
         notifications_supported=False,
-        notifications={},
         media_player_supported=True,
         communication_settings={},
         voice_control_supported=voice_control_supported,
+        network_info=None,
+        features={},
+        unsupported_features={},
     )
 
 
