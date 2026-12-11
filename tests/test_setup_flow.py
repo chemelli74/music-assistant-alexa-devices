@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, Any
 from unittest import mock
 
+import meteorjson
 import pytest
 from aioamazondevices.exceptions import CannotAuthenticate, CannotConnect, CannotRetrieveData
 from music_assistant_models.enums import FlowStepType
@@ -101,7 +101,7 @@ async def test_login_stores_login_data_not_password(amazon_api: mock.MagicMock) 
     amazon_api.return_value.login.login_mode_interactive.assert_awaited_once_with("123456")
     assert collected == {
         CONF_USERNAME: "user@example.com",
-        CONF_LOGIN_DATA: json.dumps(LOGIN_DATA),
+        CONF_LOGIN_DATA: meteorjson.dumps(LOGIN_DATA).decode(),
         CONF_API_URL: "http://skill:5000",
         CONF_API_BASIC_AUTH_USERNAME: "skill_user",
         CONF_API_BASIC_AUTH_PASSWORD: "skill_pass",
@@ -132,7 +132,7 @@ async def test_login_error_shows_form_again(
     await _wait_for(lambda: session.finished)
     await task
 
-    assert collected[CONF_LOGIN_DATA] == json.dumps(LOGIN_DATA)
+    assert collected[CONF_LOGIN_DATA] == meteorjson.dumps(LOGIN_DATA).decode()
 
 
 @pytest.mark.usefixtures("amazon_api")
@@ -161,4 +161,4 @@ async def test_sign_in_again_keeps_skill_api_password() -> None:
     await task
 
     assert collected[CONF_API_BASIC_AUTH_PASSWORD] == "skill_pass"
-    assert collected[CONF_LOGIN_DATA] == json.dumps(LOGIN_DATA)
+    assert collected[CONF_LOGIN_DATA] == meteorjson.dumps(LOGIN_DATA).decode()

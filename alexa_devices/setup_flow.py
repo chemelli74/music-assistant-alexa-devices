@@ -9,10 +9,10 @@ not the password: a new sign-in asks for the password and a fresh code again.
 
 from __future__ import annotations
 
-import json
 from typing import TYPE_CHECKING, Any
 
 import aiohttp
+import meteorjson
 from aioamazondevices.exceptions import AmazonError, CannotAuthenticate, CannotConnect
 from music_assistant_models.config_entries import ConfigEntry
 from music_assistant_models.enums import ConfigEntryType
@@ -76,7 +76,7 @@ async def run_setup(session: SetupSession) -> None:
         previous_api_password = collected.get(CONF_API_BASIC_AUTH_PASSWORD)
         collected = {
             CONF_USERNAME: values[CONF_USERNAME],
-            CONF_LOGIN_DATA: json.dumps(login_data),
+            CONF_LOGIN_DATA: meteorjson.dumps(login_data).decode(),
             CONF_API_URL: values[CONF_API_URL],
             CONF_API_BASIC_AUTH_USERNAME: values.get(CONF_API_BASIC_AUTH_USERNAME),
             # secure values are never prefilled: keep the stored one when left empty

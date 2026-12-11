@@ -10,10 +10,11 @@ dependencies = []
 dev = [
   # the server version this provider is developed against: a release tag or a commit after the @;
   # scripts/server_pin.py moves it to a release, with the sendspin group below
-  "music-assistant @ git+https://github.com/music-assistant/server@2.11.0.dev2026121003",
+  "music-assistant @ git+https://github.com/music-assistant/server@2.11.0.dev2026121103",
   {include-group = "sendspin"},
   # the provider's requirements, as in alexa_devices/manifest.json
   "aioamazondevices==16.3.2",
+  "meteorjson==3.13.0",
   "codespell==2.4.3",
   "mypy==2.3.0",
   "pre-commit==4.6.2",

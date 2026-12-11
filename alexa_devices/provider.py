@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-import json
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import aiohttp
 import httpx
+import meteorjson
 from aioamazondevices.api import AmazonEchoApi
 from aioamazondevices.exceptions import (
     CannotAuthenticate,
@@ -113,7 +113,7 @@ class AlexaDevicesProvider(PlayerProvider):
             # the password is only needed for an interactive login (in the setup flow)
             "",
             self.mass.storage_path,
-            json.loads(str(self.get_setup_value(CONF_LOGIN_DATA))),
+            meteorjson.loads(str(self.get_setup_value(CONF_LOGIN_DATA))),
         )
         self.api.on_volume_state_event.append(self._on_volume_state)
         self.api.on_volume_state_event.freeze()

@@ -10,10 +10,10 @@ This is the same contract the ``alexa`` provider uses, so both work with one ski
 from __future__ import annotations
 
 import asyncio
-import json
 from typing import TYPE_CHECKING, Any, cast
 
 import aiohttp
+import meteorjson
 from music_assistant_models.errors import ActionUnavailable
 
 if TYPE_CHECKING:
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 def parse_json_object(text: str) -> dict[str, Any]:
     """Return text parsed as a JSON object, or an empty dict if it isn't one."""
     try:
-        data = json.loads(text)
+        data = meteorjson.loads(text)
     except ValueError:
         return {}
     return data if isinstance(data, dict) else {}

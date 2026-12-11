@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Coroutine, Iterator
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import meteorjson
 import pytest
 from aioamazondevices.exceptions import (
     CannotAuthenticate,
@@ -63,7 +63,7 @@ async def provider(skill_api: FakeSkillApi) -> Any:
     """Return a provider with stored setup data and a mocked MA instance."""
     setup_data = {
         CONF_USERNAME: "user@example.com",
-        CONF_LOGIN_DATA: json.dumps(LOGIN_DATA),
+        CONF_LOGIN_DATA: meteorjson.dumps(LOGIN_DATA).decode(),
         CONF_API_URL: skill_api.url,
     }
     mass = MagicMock()
