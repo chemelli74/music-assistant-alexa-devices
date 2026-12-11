@@ -89,9 +89,9 @@ class CompanionSkillApi:
         ) as resp:
             resp_text = await resp.text()
             if not 200 <= resp.status < 300:
-                # the api url may hold a user and password
+                # the api url may hold a user and password, the reply may echo them
                 safe_url = URL(url).with_user(None)
-                msg = f"Failed API request to {safe_url}: Status code: {resp.status}, Response: {resp_text}"
+                msg = f"Failed API request to {safe_url}: Status code: {resp.status}"
                 self._logger.error(msg)
                 raise ActionUnavailable(msg)
             return resp_text

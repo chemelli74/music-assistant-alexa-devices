@@ -17,16 +17,21 @@ def _companion(skill_api: FakeSkillApi, url: str | None = None) -> CompanionSkil
     )
 
 
-async def test_failed_request_hides_url_credentials(skill_api: FakeSkillApi) -> None:
-    """A user and password in the API url stay out of the error."""
+async def test_failed_request_hides_credentials(
+    skill_api: FakeSkillApi, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A user and password in the API url or echoed in the reply stay out of the error and log."""
     skill_api.control_status = 500
+    skill_api.control_answer = "bad login user:secret"
     companion = _companion(skill_api, skill_api.url.replace("http://", "http://user:secret@"))
 
     with pytest.raises(ActionUnavailable) as err:
         await companion.control(SERIAL, "pause")
 
-    assert "secret" not in str(err.value)
-    assert "user" not in str(err.value)
+    assert "Status code: 500" in str(err.value)
+    for text in (str(err.value), caplog.text):
+        assert "secret" not in text
+        assert "user" not in text
 
 
 async def test_invalid_intents_reply_is_retried(skill_api: FakeSkillApi) -> None:
