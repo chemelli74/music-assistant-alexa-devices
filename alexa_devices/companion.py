@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, cast
 import aiohttp
 import meteorjson
 from music_assistant_models.errors import ActionUnavailable
+from yarl import URL
 
 if TYPE_CHECKING:
     from logging import Logger
@@ -88,7 +89,9 @@ class CompanionSkillApi:
         ) as resp:
             resp_text = await resp.text()
             if not 200 <= resp.status < 300:
-                msg = f"Failed API request to {url}: Status code: {resp.status}, Response: {resp_text}"
+                # the api url may hold a user and password
+                safe_url = URL(url).with_user(None)
+                msg = f"Failed API request to {safe_url}: Status code: {resp.status}, Response: {resp_text}"
                 self._logger.error(msg)
                 raise ActionUnavailable(msg)
             return resp_text
@@ -146,5 +149,9 @@ class CompanionSkillApi:
             if self._intents is not None:
                 return
             data = parse_json_object(await self.request("/alexa/intents", "GET", timeout=5))
+            intents = data.get("intents", [])
+            if not data or not isinstance(intents, list):
+                msg = "The skill API sent no intent list"
+                raise ActionUnavailable(msg)
             self._invocation_name = data.get("invocationName")
-            self._intents = data.get("intents") or []
+            self._intents = cast("list[dict[str, Any]]", intents)

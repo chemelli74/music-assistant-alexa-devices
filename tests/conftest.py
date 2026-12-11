@@ -68,7 +68,7 @@ class FakeSkillApi:
     push_answer: str = '{"status": "ok"}'
     control_answer: str = '{"status": "ok", "pageLive": true}'
     control_status: int = 200
-    intents: dict[str, Any] = field(default_factory=dict)
+    intents: dict[str, Any] | list[Any] = field(default_factory=dict)
     requests: list[tuple[str, dict[str, Any] | None]] = field(default_factory=list)
 
     @property

@@ -63,7 +63,7 @@ class AlexaDevicesPlayer(PlayerProtocol):
         )
         # stream url of the last play_media, reused by metadata updates
         self._last_stream_url: str | None = None
-        self._last_meta_checksum: str | None = None
+        self._last_meta_checksum: tuple[str | None, ...] | None = None
         # set once the skill shows it keeps its player screen open across commands
         self._skill_keeps_screen_open = False
         # requests to the skill go out one at a time, so it gets them in command order
@@ -148,7 +148,7 @@ class AlexaDevicesPlayer(PlayerProtocol):
             "album": media.album,
             "imageUrl": media.image_url,
         }
-        checksum = "-".join(str(value) for value in payload.values())
+        checksum = tuple(payload.values())
         if checksum == self._last_meta_checksum:
             return
 

@@ -179,3 +179,54 @@ async def test_push_channel_reauth_unloads_with_login_error(
 
     error = provider.mass.call_later.call_args.args[-1]  # type: ignore[attr-defined]
     assert isinstance(error, LoginFailed)
+
+
+async def test_initial_state_reaches_registered_players(
+    provider: AlexaDevicesProvider, amazon_api: MagicMock
+) -> None:
+    """The initial sync runs once the players exist, so they get the current state."""
+    await provider.handle_async_init()
+    on_volume_state = amazon_api.on_volume_state_event.append.call_args.args[0]
+
+    async def _sync() -> None:
+        await on_volume_state({SERIAL: AmazonVolumeState(volume=35, is_muted=False)})
+
+    amazon_api.sync_media_state.side_effect = _sync
+    await provider.loaded_in_mass()
+    amazon_api.sync_media_state.assert_not_awaited()
+
+    with patch.object(AlexaDevicesPlayer, "update_state"):
+        await provider.discover_players()
+
+    player: AlexaDevicesPlayer = provider.mass.players.register.await_args.args[0]  # type: ignore[attr-defined]
+    assert player.volume_level == 35
+
+
+async def test_failed_initial_sync_is_retried(
+    provider: AlexaDevicesProvider, amazon_api: MagicMock
+) -> None:
+    """A sync that fails is tried again on the next discovery, until it succeeds once."""
+    amazon_api.sync_media_state.side_effect = [CannotConnect("offline"), None]
+    await provider.handle_async_init()
+    await provider.loaded_in_mass()
+
+    await provider.discover_players()
+    await provider.discover_players()
+    await provider.discover_players()
+
+    assert amazon_api.sync_media_state.await_count == 2
+
+
+async def test_initial_sync_login_error_unloads(
+    provider: AlexaDevicesProvider, amazon_api: MagicMock
+) -> None:
+    """An expired login in the initial sync unloads with a login error, pushes still start."""
+    amazon_api.sync_media_state.side_effect = CannotAuthenticate("expired")
+    await provider.handle_async_init()
+    await provider.loaded_in_mass()
+
+    await provider.discover_players()
+
+    amazon_api.start_http2_processing.assert_awaited_once()
+    error = provider.mass.call_later.call_args.args[-1]  # type: ignore[attr-defined]
+    assert isinstance(error, LoginFailed)

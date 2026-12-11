@@ -99,6 +99,7 @@ class AlexaDevicesProvider(PlayerProvider):
         """Log in to Amazon with the stored session and fetch the devices."""
         self._refresh_task: asyncio.Task[None] | None = None
         self._httpx_client: httpx.AsyncClient | None = None
+        self._media_state_synced = False
         self.companion = CompanionSkillApi(
             self.mass.http_session,
             str(self.get_setup_value(CONF_API_URL) or DEFAULT_API_URL),
@@ -128,10 +129,6 @@ class AlexaDevicesProvider(PlayerProvider):
 
     async def loaded_in_mass(self) -> None:
         """Start receiving pushed state; the server registers the players with discovery next."""
-        try:
-            await self.api.sync_media_state()
-        except RETRYABLE_ERRORS as err:
-            self.logger.warning("Initial media state sync failed, waiting for pushes: %s", err)
         # the push channel is a long-lived HTTP/2 stream, aioamazondevices needs no timeout
         self._httpx_client = httpx.AsyncClient(http2=True, timeout=None)  # noqa: S113
         await self.api.start_http2_processing(
@@ -172,6 +169,21 @@ class AlexaDevicesProvider(PlayerProvider):
             ):
                 continue
             await self.mass.players.register(AlexaDevicesPlayer(self, device))
+        if not self._media_state_synced:
+            await self._sync_media_state()
+
+    async def _sync_media_state(self) -> None:
+        """Send the current volume and media state to the registered players."""
+        try:
+            await self.api.sync_media_state()
+        except CannotAuthenticate as err:
+            self.unload_with_error(LoginFailed(f"Amazon login expired: {err}"))
+            return
+        except RETRYABLE_ERRORS as err:
+            # retried on the next device refresh, pushes keep the state current meanwhile
+            self.logger.warning("Initial media state sync failed, waiting for pushes: %s", err)
+            return
+        self._media_state_synced = True
 
     async def _refresh_devices_loop(self) -> None:
         """Periodically refresh the device list and online state."""

@@ -6,7 +6,7 @@ import logging
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any, cast
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 from aioamazondevices.exceptions import CannotConnect, CannotRetrieveData
@@ -273,3 +273,32 @@ def test_device_refresh_availability(
     player.update_device(device)
 
     assert player.available is available
+
+
+async def _update_metadata(player: AlexaDevicesPlayer, title: str, artist: str) -> None:
+    """Report new metadata on the attached player and run the upload it starts."""
+    mass = cast("Any", player.provider).mass
+    mass.create_task.reset_mock()
+    attached = MagicMock(current_media=PlayerMedia(uri="x", title=title, artist=artist))
+    with patch.object(AlexaDevicesPlayer, "player", new_callable=PropertyMock) as attached_player:
+        attached_player.return_value = attached
+        player.on_player_media_updated()
+    for call in mass.create_task.call_args_list:
+        await call.args[0]
+
+
+async def test_metadata_update_pushes_each_change_once(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """Changed title and artist reach the skill even when their joined text is the same."""
+    await player.play_media(PlayerMedia(uri="x", title="Song"))
+    skill_api.requests.clear()
+
+    await _update_metadata(player, "A-B", "C")
+    await _update_metadata(player, "A", "B-C")
+    await _update_metadata(player, "A", "B-C")
+
+    assert [(body["title"], body["artist"]) for _, body in skill_api.requests if body] == [
+        ("A-B", "C"),
+        ("A", "B-C"),
+    ]
