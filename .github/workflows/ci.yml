@@ -46,3 +46,16 @@ jobs:
     with:
       folder: alexa_devices
       channel: nightly
+
+  ci-success:
+    name: CI success
+    if: always()
+    needs:
+      - lint
+      - test
+      - catalog
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless every job succeeded
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1
