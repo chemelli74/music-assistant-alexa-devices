@@ -4,7 +4,8 @@
       "label": "E-Mail"
     },
     "password": {
-      "label": "Password"
+      "label": "Password",
+      "description": "Needed to sign in to Amazon. When Music Assistant is already signed in, leave it and the one-time code empty to keep that sign-in."
     },
     "otp_code": {
       "label": "One-time code",
@@ -43,10 +44,16 @@
     "login": {
       "title": "Signing in to Amazon",
       "progress_text": "Signing in to Amazon and registering Music Assistant..."
+    },
+    "check_login": {
+      "title": "Checking the Amazon sign-in",
+      "progress_text": "Checking that the current Amazon sign-in still works..."
     }
   },
   "errors": {
     "invalid_auth": "Amazon rejected the login. Check the e-mail, password and one-time code.",
+    "login_required": "Enter the password and a one-time code to sign in to Amazon.",
+    "login_expired": "The current Amazon sign-in no longer works. Enter the password and a one-time code to sign in again.",
     "cannot_connect": "Unable to reach Amazon. Please try again.",
     "cannot_retrieve_data": "Signed in, but Amazon returned unexpected data. Please try again."
   },

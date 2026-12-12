@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, Any
@@ -22,12 +23,30 @@ from alexa_devices.constants import (
     CONF_OTP_CODE,
 )
 from music_assistant.constants import CONF_PASSWORD, CONF_USERNAME
-from music_assistant.models.setup_flow import SetupFlowContext, SetupSession
+from music_assistant.models.setup_flow import SetupFlowContext, SetupFlowError, SetupSession
 
 if TYPE_CHECKING:
     from music_assistant_models.config_entries import ConfigValueType
 
 LOGIN_DATA = {"site": "https://www.amazon.it", "customer_info": {"user_id": "AMZN1"}}
+# login data of an earlier interactive login: it holds the device Amazon registered
+STORED_LOGIN_DATA = {**LOGIN_DATA, "device_info": {"device_serial_number": "SERIAL1"}}
+REFRESHED_LOGIN_DATA = {**STORED_LOGIN_DATA, "access_token": "fresh"}
+SET_UP: dict[str, Any] = {
+    CONF_USERNAME: "user@example.com",
+    CONF_LOGIN_DATA: meteorjson.dumps(STORED_LOGIN_DATA).decode(),
+    CONF_API_URL: "http://skill:5000",
+    CONF_API_BASIC_AUTH_USERNAME: "skill_user",
+    CONF_API_BASIC_AUTH_PASSWORD: "skill_pass",
+}
+KEEP_LOGIN: dict[str, ConfigValueType] = {
+    CONF_USERNAME: "user@example.com",
+    CONF_PASSWORD: None,
+    CONF_OTP_CODE: None,
+    CONF_API_URL: "http://new-skill:5000",
+    CONF_API_BASIC_AUTH_USERNAME: "skill_user",
+    CONF_API_BASIC_AUTH_PASSWORD: None,
+}
 CREDENTIALS: dict[str, ConfigValueType] = {
     CONF_USERNAME: "user@example.com",
     CONF_PASSWORD: "secret",
@@ -45,15 +64,22 @@ def amazon_api() -> Iterator[mock.MagicMock]:
         api_class.return_value.login.login_mode_interactive = mock.AsyncMock(
             return_value=LOGIN_DATA
         )
+        api_class.return_value.login.login_mode_stored_data = mock.AsyncMock(
+            return_value=REFRESHED_LOGIN_DATA
+        )
         yield api_class
 
 
 def _make_session(
-    collected: dict[str, Any], setup_data: dict[str, Any] | None = None
+    collected: dict[str, Any],
+    setup_data: dict[str, Any] | None = None,
+    finish_errors: list[SetupFlowError] | None = None,
 ) -> SetupSession:
     """Build a real SetupSession that records the finished values."""
 
     async def finish(_session: SetupSession, values: dict[str, Any]) -> dict[str, str]:
+        if finish_errors:
+            raise finish_errors.pop(0)
         collected.update(values)
         return {"instance_id": "alexa_devices--1"}
 
@@ -162,3 +188,148 @@ async def test_sign_in_again_keeps_skill_api_password() -> None:
 
     assert collected[CONF_API_BASIC_AUTH_PASSWORD] == "skill_pass"
     assert collected[CONF_LOGIN_DATA] == meteorjson.dumps(LOGIN_DATA).decode()
+
+
+def _required(session: SetupSession) -> dict[str, bool]:
+    """Return which credential fields the presented form requires."""
+    assert session.current_step is not None
+    return {
+        entry.key: entry.required
+        for entry in session.current_step.entries
+        if entry.key in (CONF_PASSWORD, CONF_OTP_CODE)
+    }
+
+
+async def test_configure_again_keeps_stored_login(amazon_api: mock.MagicMock) -> None:
+    """Configuring again without password and code keeps the stored login: no new device."""
+    collected: dict[str, Any] = {}
+    session = _make_session(collected, setup_data=SET_UP)
+    task = asyncio.create_task(setup_flow.run_setup(session))
+    await _wait_form(session)
+    assert _required(session) == {CONF_PASSWORD: False, CONF_OTP_CODE: False}
+
+    session.handle_submit(KEEP_LOGIN)
+    await _wait_for(lambda: session.finished)
+    await task
+
+    login = amazon_api.return_value.login
+    login.login_mode_stored_data.assert_awaited_once_with()
+    login.login_mode_interactive.assert_not_awaited()
+    # the client was built with the stored login data, so it reuses its registered device
+    assert amazon_api.call_args.kwargs["login_data"] == STORED_LOGIN_DATA
+    assert collected == {
+        CONF_USERNAME: "user@example.com",
+        CONF_LOGIN_DATA: meteorjson.dumps(REFRESHED_LOGIN_DATA).decode(),
+        CONF_API_URL: "http://new-skill:5000",
+        CONF_API_BASIC_AUTH_USERNAME: "skill_user",
+        CONF_API_BASIC_AUTH_PASSWORD: "skill_pass",
+    }
+
+
+async def test_expired_stored_login_asks_to_sign_in(amazon_api: mock.MagicMock) -> None:
+    """A stored login Amazon rejects makes password and code required for a new sign-in."""
+    login = amazon_api.return_value.login
+    login.login_mode_stored_data.side_effect = CannotAuthenticate("expired")
+    collected: dict[str, Any] = {}
+    session = _make_session(collected, setup_data=SET_UP)
+    task = asyncio.create_task(setup_flow.run_setup(session))
+    await _wait_form(session)
+
+    session.handle_submit(KEEP_LOGIN)
+    await _wait_form(session, {"base": "login_expired"})
+    assert _required(session) == {CONF_PASSWORD: True, CONF_OTP_CODE: True}
+
+    # the form itself now refuses empty password and code
+    session.handle_submit(KEEP_LOGIN)
+    await _wait_form(session, {CONF_PASSWORD: "required", CONF_OTP_CODE: "required"})
+    session.handle_submit(CREDENTIALS)
+    await _wait_for(lambda: session.finished)
+    await task
+
+    login.login_mode_stored_data.assert_awaited_once_with()
+    login.login_mode_interactive.assert_awaited_once_with("123456")
+    assert collected[CONF_LOGIN_DATA] == meteorjson.dumps(LOGIN_DATA).decode()
+
+
+async def test_entered_credentials_sign_in_again(amazon_api: mock.MagicMock) -> None:
+    """Filling in password and code is a deliberate new sign-in, even with a stored login."""
+    collected: dict[str, Any] = {}
+    session = _make_session(collected, setup_data=SET_UP)
+    task = asyncio.create_task(setup_flow.run_setup(session))
+    await _wait_form(session)
+
+    session.handle_submit(CREDENTIALS)
+    await _wait_for(lambda: session.finished)
+    await task
+
+    amazon_api.return_value.login.login_mode_stored_data.assert_not_awaited()
+    amazon_api.return_value.login.login_mode_interactive.assert_awaited_once_with("123456")
+    assert collected[CONF_LOGIN_DATA] == meteorjson.dumps(LOGIN_DATA).decode()
+
+
+FIELDS_REQUIRED = {CONF_PASSWORD: "required", CONF_OTP_CODE: "required"}
+
+
+@pytest.mark.parametrize(
+    ("setup_data", "submitted", "errors"),
+    [
+        # the stored login belongs to the old account: signing in to another needs both
+        pytest.param(
+            SET_UP,
+            {**KEEP_LOGIN, CONF_USERNAME: "other@example.com"},
+            {"base": "login_required"},
+            id="other_account",
+        ),
+        pytest.param(
+            SET_UP,
+            {**KEEP_LOGIN, CONF_PASSWORD: "secret"},
+            {"base": "login_required"},
+            id="no_code",
+        ),
+        # no stored login: the form itself requires both fields
+        pytest.param(None, KEEP_LOGIN, FIELDS_REQUIRED, id="first_setup"),
+        pytest.param(
+            {**SET_UP, CONF_LOGIN_DATA: "{}"}, KEEP_LOGIN, FIELDS_REQUIRED, id="no_device_in_login"
+        ),
+    ],
+)
+async def test_sign_in_needs_password_and_code(
+    amazon_api: mock.MagicMock,
+    setup_data: dict[str, Any] | None,
+    submitted: dict[str, ConfigValueType],
+    errors: dict[str, str],
+) -> None:
+    """Without a usable stored login for the account, both password and code are needed."""
+    session = _make_session({}, setup_data=setup_data)
+    task = asyncio.create_task(setup_flow.run_setup(session))
+    await _wait_form(session)
+
+    session.handle_submit(submitted)
+    await _wait_form(session, errors)
+
+    amazon_api.return_value.login.login_mode_stored_data.assert_not_awaited()
+    amazon_api.return_value.login.login_mode_interactive.assert_not_awaited()
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+
+
+async def test_retry_after_failed_finish_reuses_new_login(amazon_api: mock.MagicMock) -> None:
+    """When applying the values fails, the retry keeps the login just made: one device."""
+    amazon_api.return_value.login.login_mode_interactive.return_value = STORED_LOGIN_DATA
+    error = SetupFlowError("provider failed to load")
+    collected: dict[str, Any] = {}
+    session = _make_session(collected, finish_errors=[error])
+    task = asyncio.create_task(setup_flow.run_setup(session))
+    await _wait_form(session)
+
+    session.handle_submit(CREDENTIALS)
+    await _wait_form(session, {"base": str(error)})
+    assert _required(session) == {CONF_PASSWORD: False, CONF_OTP_CODE: False}
+    session.handle_submit(KEEP_LOGIN)
+    await _wait_for(lambda: session.finished)
+    await task
+
+    login = amazon_api.return_value.login
+    login.login_mode_interactive.assert_awaited_once_with("123456")
+    login.login_mode_stored_data.assert_awaited_once_with()
