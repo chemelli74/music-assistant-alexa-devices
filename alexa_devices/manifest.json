@@ -1,12 +1,19 @@
 {
-  "type": "music",
+  "type": "player",
   "domain": "alexa_devices",
-  "stage": "alpha",
-  "name": "Example music",
-  "description": "A few test tones to play, to show how a music source works.",
-  "codeowners": ["@your-github-handle"],
-  "provides": ["artist", "album", "track"],
-  "requirements": [],
-  "documentation": "https://github.com/your-github-handle/your-repository#readme",
+  "stage": "experimental",
+  "name": "Alexa Devices",
+  "description": "Stream to Amazon Alexa (Echo) devices, using aioamazondevices.",
+  "codeowners": [
+    "@chemelli74"
+  ],
+  "credits": [
+    "[aioamazondevices](https://github.com/chemelli74/aioamazondevices)"
+  ],
+  "requirements": [
+    "aioamazondevices==18.2.1",
+    "meteorjson==3.13.0"
+  ],
+  "documentation": "https://github.com/chemelli74/music-assistant-alexa-devices#readme",
   "multi_instance": false
 }
