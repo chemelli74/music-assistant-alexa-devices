@@ -117,10 +117,10 @@ class AlexaDevicesPlayer(PlayerProtocol):
         }
         async with self._skill_request_lock:
             answer = await self._alexa.companion.push_url(payload)
+            self._last_stream_url = stream_url
         # only a skill that keeps its screen open answers with pageLive (true or false)
         if "pageLive" in answer:
             self._skill_keeps_screen_open = True
-        self._last_stream_url = stream_url
 
         if not answer.get("pageLive"):
             language = str(self._alexa.config.get_value(CONF_ALEXA_LANGUAGE) or DEFAULT_LANGUAGE)
@@ -148,17 +148,22 @@ class AlexaDevicesPlayer(PlayerProtocol):
             "album": media.album,
             "imageUrl": media.image_url,
         }
-        checksum = tuple(payload.values())
-        if checksum == self._last_meta_checksum:
-            return
+        self.mass.create_task(
+            self._upload_metadata(payload),
+            task_name=f"alexa_devices_upload_metadata_{self.protocol_id}",
+        )
 
-        async def _upload_metadata() -> None:
+    async def _upload_metadata(self, payload: dict[str, str | None]) -> None:
+        """Push metadata in order with the other skill requests, skipping stale or sent ones."""
+        checksum = tuple(payload.values())
+        async with self._skill_request_lock:
+            # a newer play_media replaced the stream this metadata belongs to
+            if payload["streamUrl"] != self._last_stream_url:
+                return
+            if checksum == self._last_meta_checksum:
+                return
             await self._alexa.companion.push_url(payload)
             self._last_meta_checksum = checksum
-
-        self.mass.create_task(
-            _upload_metadata(), task_name=f"alexa_devices_upload_metadata_{self.protocol_id}"
-        )
 
     def update_device(self, device: AmazonDevice | None) -> None:
         """

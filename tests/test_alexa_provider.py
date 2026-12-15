@@ -230,3 +230,19 @@ async def test_initial_sync_login_error_unloads(
     amazon_api.start_http2_processing.assert_awaited_once()
     error = provider.mass.call_later.call_args.args[-1]  # type: ignore[attr-defined]
     assert isinstance(error, LoginFailed)
+
+
+async def test_player_registered_after_sync_gets_state(
+    provider: AlexaDevicesProvider, amazon_api: MagicMock
+) -> None:
+    """A player registered after the initial sync is synced too, unchanged passes are not."""
+    await provider.handle_async_init()
+    await provider.loaded_in_mass()
+    provider.mass.players.wants_protocol.return_value = False  # type: ignore[attr-defined]
+    await provider.discover_players()
+
+    provider.mass.players.wants_protocol.return_value = True  # type: ignore[attr-defined]
+    await provider.discover_players()
+    await provider.discover_players()
+
+    assert amazon_api.sync_media_state.await_count == 2

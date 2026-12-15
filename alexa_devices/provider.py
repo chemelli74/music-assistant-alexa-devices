@@ -161,6 +161,7 @@ class AlexaDevicesProvider(PlayerProvider):
 
     async def discover_players(self) -> None:
         """Register every device that can run the companion skill and has no attached protocol."""
+        registered = False
         for serial_number, device in self._devices.items():
             if (
                 not _is_supported(device)
@@ -169,7 +170,9 @@ class AlexaDevicesProvider(PlayerProvider):
             ):
                 continue
             await self.mass.players.register(AlexaDevicesPlayer(self, device))
-        if not self._media_state_synced:
+            registered = True
+        # device data holds no volume or playback state, a new player needs a sync
+        if registered or not self._media_state_synced:
             await self._sync_media_state()
 
     async def _sync_media_state(self) -> None:

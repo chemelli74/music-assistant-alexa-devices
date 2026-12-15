@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import Iterator
+from collections.abc import Coroutine, Iterator
 from datetime import UTC, datetime
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
@@ -275,16 +276,22 @@ def test_device_refresh_availability(
     assert player.available is available
 
 
-async def _update_metadata(player: AlexaDevicesPlayer, title: str, artist: str) -> None:
-    """Report new metadata on the attached player and run the upload it starts."""
+def _report_metadata(
+    player: AlexaDevicesPlayer, title: str, artist: str
+) -> Coroutine[Any, Any, None]:
+    """Report new metadata on the attached player and return the upload it starts."""
     mass = cast("Any", player.provider).mass
     mass.create_task.reset_mock()
     attached = MagicMock(current_media=PlayerMedia(uri="x", title=title, artist=artist))
     with patch.object(AlexaDevicesPlayer, "player", new_callable=PropertyMock) as attached_player:
         attached_player.return_value = attached
         player.on_player_media_updated()
-    for call in mass.create_task.call_args_list:
-        await call.args[0]
+    return cast("Coroutine[Any, Any, None]", mass.create_task.call_args.args[0])
+
+
+async def _update_metadata(player: AlexaDevicesPlayer, title: str, artist: str) -> None:
+    """Report new metadata on the attached player and run the upload it starts."""
+    await _report_metadata(player, title, artist)
 
 
 async def test_metadata_update_pushes_each_change_once(
@@ -302,3 +309,33 @@ async def test_metadata_update_pushes_each_change_once(
         ("A-B", "C"),
         ("A", "B-C"),
     ]
+
+
+async def test_metadata_back_to_earlier_title_during_upload(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """Metadata that returns to the uploaded title while another upload runs still wins."""
+    await player.play_media(PlayerMedia(uri="x", title="Song"))
+    await _update_metadata(player, "A", "Artist")
+    skill_api.requests.clear()
+
+    await asyncio.gather(
+        _report_metadata(player, "B", "Artist"), _report_metadata(player, "A", "Artist")
+    )
+
+    assert [body["title"] for _, body in skill_api.requests if body] == ["B", "A"]
+
+
+async def test_metadata_of_replaced_stream_is_dropped(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """Metadata still waiting when a new stream starts never reaches the skill."""
+    await player.play_media(PlayerMedia(uri="x", title="Song"))
+    upload = _report_metadata(player, "Old", "Artist")
+    cast("Any", player.provider).mass.streams.resolve_stream_url.return_value = "http://ma/2.mp3"
+    await player.play_media(PlayerMedia(uri="y", title="New"))
+    skill_api.requests.clear()
+
+    await upload
+
+    assert skill_api.requests == []
