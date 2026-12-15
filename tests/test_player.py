@@ -193,6 +193,24 @@ async def test_stop_uses_device_stop(player: AlexaDevicesPlayer) -> None:
     assert player.playback_state == PlaybackState.IDLE
 
 
+async def test_no_metadata_pushed_after_stop(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """After stop, metadata of playback through another protocol stays away from the skill."""
+    await player.play_media(PlayerMedia(uri="x", title="Song"))
+    await player.stop()
+    skill_api.requests.clear()
+    mass = cast("Any", player.provider).mass
+    mass.create_task.reset_mock()
+    attached = MagicMock(current_media=PlayerMedia(uri="y", title="Elsewhere"))
+    with patch.object(AlexaDevicesPlayer, "player", new_callable=PropertyMock) as attached_player:
+        attached_player.return_value = attached
+        player.on_player_media_updated()
+
+    mass.create_task.assert_not_called()
+    assert skill_api.requests == []
+
+
 async def test_volume_set(player: AlexaDevicesPlayer) -> None:
     """The volume level is sent to the device as-is (0-100)."""
     await player.volume_set(42)

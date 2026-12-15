@@ -79,6 +79,8 @@ class AlexaDevicesPlayer(PlayerProtocol):
         await self._alexa_call(
             self._alexa.api.send_media_command(self.device, AmazonMediaControls.Stop)
         )
+        # MA reports metadata to every protocol, also for playback through another one
+        self._last_stream_url = None
         self._attr_current_media = None
         self._attr_playback_state = PlaybackState.IDLE
         self.update_state()
