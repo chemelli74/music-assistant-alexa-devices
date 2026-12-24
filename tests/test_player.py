@@ -61,6 +61,7 @@ def _amazon_api(player: AlexaDevicesPlayer) -> MagicMock:
     ("language", "command"),
     [
         pytest.param("en-US", "ask music assistant to play audio", id="english"),
+        pytest.param("es-ES", "abre music assistant", id="spanish"),
         pytest.param("it-IT", "chiedi a music assistant di riprodurre audio", id="italian"),
         pytest.param("xx-XX", "ask music assistant to play audio", id="unknown_language"),
     ],
