@@ -26,7 +26,7 @@ ALEXA_LANGUAGE_COMMANDS: Final[dict[str, str]] = {
     "de-DE": "sag music assistant spiele audio",
     "en-CA": "ask music assistant to play audio",
     "en-US": "ask music assistant to play audio",
-    "es-ES": "pídele a music assistant que reproduzca audio",
+    "es-ES": "abre music assistant",
     "fr-CA": "music assistant",
     "fr-FR": "music assistant",
     "it-IT": "chiedi a music assistant di riprodurre audio",
