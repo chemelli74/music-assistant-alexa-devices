@@ -33,6 +33,7 @@ from .constants import (
     CONF_API_BASIC_AUTH_USERNAME,
     CONF_API_URL,
     CONF_LOGIN_DATA,
+    CONF_SKILL_ID,
     DEFAULT_API_URL,
     DEFAULT_LANGUAGE,
     DEVICES_REFRESH_INTERVAL,
@@ -83,7 +84,7 @@ class AlexaDevicesProvider(PlayerProvider):
         Return the config entries for this provider.
 
         Amazon login and the companion skill API are collected by the setup flow (see
-        ``setup_flow.py``), only the language of the voice commands is configured here.
+        ``setup_flow.py``), only how the skill is opened is configured here.
         """
         return (
             ConfigEntry(
@@ -92,6 +93,11 @@ class AlexaDevicesProvider(PlayerProvider):
                 required=True,
                 options=[ConfigValueOption(language) for language in ALEXA_LANGUAGE_COMMANDS],
                 default_value=DEFAULT_LANGUAGE,
+            ),
+            ConfigEntry(
+                key=CONF_SKILL_ID,
+                type=ConfigEntryType.STRING,
+                required=False,
             ),
         )
 

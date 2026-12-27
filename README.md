@@ -25,6 +25,8 @@ Marketplace in the app. It is experimental.
 3. Enter the address of the companion skill API (default `http://localhost:5000`) and, when it is
    protected, its username and password.
 4. Pick the language of the voice command that opens the skill on your devices.
+5. If your skill's invocation name is not `music assistant`, enter its skill ID
+   (`amzn1.ask.skill...`, shown in the Alexa developer console). The skill is then opened by ID.
 
 Every Echo that can run the skill becomes a player. Speaker groups are left out, because Amazon
 sends a voice command to each member on its own.

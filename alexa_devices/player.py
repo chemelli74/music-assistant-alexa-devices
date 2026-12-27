@@ -15,7 +15,12 @@ from music_assistant_models.player import DeviceInfo
 
 from music_assistant.models.player_protocol import PlayerProtocol
 
-from .constants import ALEXA_LANGUAGE_COMMANDS, CONF_ALEXA_LANGUAGE, DEFAULT_LANGUAGE
+from .constants import (
+    ALEXA_LANGUAGE_COMMANDS,
+    CONF_ALEXA_LANGUAGE,
+    CONF_SKILL_ID,
+    DEFAULT_LANGUAGE,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable
@@ -125,11 +130,7 @@ class AlexaDevicesPlayer(PlayerProtocol):
             self._skill_keeps_screen_open = True
 
         if not answer.get("pageLive"):
-            language = str(self._alexa.config.get_value(CONF_ALEXA_LANGUAGE) or DEFAULT_LANGUAGE)
-            command = ALEXA_LANGUAGE_COMMANDS.get(
-                language, ALEXA_LANGUAGE_COMMANDS[DEFAULT_LANGUAGE]
-            )
-            await self._alexa_call(self._alexa.api.call_alexa_text_command(self.device, command))
+            await self._open_skill()
 
         self._attr_elapsed_time = 0
         self._attr_elapsed_time_last_updated = time.time()
@@ -212,9 +213,25 @@ class AlexaDevicesPlayer(PlayerProtocol):
             )
         self.update_state()
 
+    @property
+    def _skill_id(self) -> str:
+        """Return the configured id of the companion skill, empty to address it by name."""
+        return str(self._alexa.config.get_value(CONF_SKILL_ID) or "").strip()
+
+    async def _open_skill(self) -> None:
+        """Open the companion skill on the device, which plays the pushed stream url."""
+        if skill_id := self._skill_id:
+            await self._alexa_call(self._alexa.api.call_alexa_skill(self.device, skill_id))
+            return
+        language = str(self._alexa.config.get_value(CONF_ALEXA_LANGUAGE) or DEFAULT_LANGUAGE)
+        command = ALEXA_LANGUAGE_COMMANDS.get(language, ALEXA_LANGUAGE_COMMANDS[DEFAULT_LANGUAGE])
+        await self._alexa_call(self._alexa.api.call_alexa_text_command(self.device, command))
+
     async def _run_intent(self, intent_name: str, default: str) -> None:
         """Ask the device by voice command to run a companion skill intent."""
-        command = await self._alexa.companion.get_intent_utterance(intent_name, default)
+        command = await self._alexa.companion.get_intent_utterance(
+            intent_name, default, with_invocation_name=not self._skill_id
+        )
         await self._alexa_call(self._alexa.api.call_alexa_text_command(self.device, command))
 
     async def _send_to_open_screen(self, command: str) -> bool:

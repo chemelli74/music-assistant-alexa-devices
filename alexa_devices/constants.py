@@ -11,6 +11,7 @@ CONF_API_URL: Final[str] = "api_url"
 CONF_API_BASIC_AUTH_USERNAME: Final[str] = "api_username"
 CONF_API_BASIC_AUTH_PASSWORD: Final[str] = "api_password"  # noqa: S105 - config key
 CONF_ALEXA_LANGUAGE: Final[str] = "alexa_language"
+CONF_SKILL_ID: Final[str] = "skill_id"
 
 DEFAULT_API_URL: Final[str] = "http://localhost:5000"
 DEFAULT_LANGUAGE: Final[str] = "en-US"

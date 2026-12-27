@@ -17,7 +17,7 @@ from music_assistant_models.errors import PlayerCommandFailed
 from music_assistant_models.player import PlayerMedia
 
 from alexa_devices.companion import CompanionSkillApi
-from alexa_devices.constants import CONF_ALEXA_LANGUAGE
+from alexa_devices.constants import CONF_ALEXA_LANGUAGE, CONF_SKILL_ID
 from alexa_devices.player import AlexaDevicesPlayer
 from tests.common import MockProvider, create_mock_config
 from tests.conftest import SERIAL, FakeSkillApi, amazon_device
@@ -34,17 +34,29 @@ def language() -> str:
 
 
 @pytest.fixture
-def player(skill_api: FakeSkillApi, language: str) -> Iterator[AlexaDevicesPlayer]:
+def skill_id() -> str | None:
+    """Return the configured skill id."""
+    return None
+
+
+@pytest.fixture
+def player(
+    skill_api: FakeSkillApi, language: str, skill_id: str | None
+) -> Iterator[AlexaDevicesPlayer]:
     """Return a player whose provider has a mocked Amazon API and the fake skill API."""
     provider = cast("Any", MockProvider("alexa_devices", instance_id="alexa_devices--1"))
     provider.mass.config.get_base_player_config.return_value = create_mock_config("Echo")
     provider.mass.streams.resolve_stream_url = AsyncMock(return_value=STREAM_URL)
     provider.config = MagicMock()
-    provider.config.get_value.side_effect = {CONF_ALEXA_LANGUAGE: language}.get
+    provider.config.get_value.side_effect = {
+        CONF_ALEXA_LANGUAGE: language,
+        CONF_SKILL_ID: skill_id,
+    }.get
     provider.api = MagicMock()
     provider.api.send_media_command = AsyncMock()
     provider.api.set_device_volume = AsyncMock()
     provider.api.call_alexa_text_command = AsyncMock()
+    provider.api.call_alexa_skill = AsyncMock()
     provider.companion = CompanionSkillApi(
         skill_api.session, skill_api.url, None, None, logging.getLogger("test")
     )
@@ -87,6 +99,41 @@ async def test_play_media_pushes_url_and_opens_skill(
     ]
     _amazon_api(player).call_alexa_text_command.assert_awaited_once_with(player.device, command)
     assert player.playback_state == PlaybackState.PLAYING
+
+
+@pytest.mark.parametrize("skill_id", [" amzn1.ask.skill.1234 "])
+async def test_play_media_opens_skill_by_id(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """With a skill id the skill is opened by id, after the stream url was pushed."""
+    paths_at_launch: list[str] = []
+    _amazon_api(player).call_alexa_skill.side_effect = lambda *_: paths_at_launch.extend(
+        skill_api.paths
+    )
+
+    await player.play_media(PlayerMedia(uri="x", title="Song"))
+
+    assert paths_at_launch == ["/ma/push-url"]
+    _amazon_api(player).call_alexa_skill.assert_awaited_once_with(
+        player.device, "amzn1.ask.skill.1234"
+    )
+    _amazon_api(player).call_alexa_text_command.assert_not_awaited()
+    assert player.playback_state == PlaybackState.PLAYING
+
+
+@pytest.mark.parametrize("skill_id", ["amzn1.ask.skill.1234"])
+async def test_pause_with_skill_id_leaves_out_invocation_name(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """With a skill id, pause does not address the skill by a name it may not have."""
+    skill_api.intents = {
+        "invocationName": "music assistant",
+        "intents": [{"intent": "AMAZON.PauseIntent", "utterances": ["pause"]}],
+    }
+
+    await player.pause()
+
+    _amazon_api(player).call_alexa_text_command.assert_awaited_once_with(player.device, "pause")
 
 
 async def test_play_media_on_open_screen_skips_voice_command(

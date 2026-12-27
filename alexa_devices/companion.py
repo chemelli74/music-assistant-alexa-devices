@@ -120,12 +120,16 @@ class CompanionSkillApi:
             )
         )
 
-    async def get_intent_utterance(self, intent_name: str, default: str) -> str:
+    async def get_intent_utterance(
+        self, intent_name: str, default: str, *, with_invocation_name: bool = True
+    ) -> str:
         """
         Return the voice command for the skill intent (cached), or the default.
 
         :param intent_name: The Alexa intent, e.g. AMAZON.PauseIntent.
         :param default: Command to use when the skill doesn't define one.
+        :param with_invocation_name: Address the skill by name; without it, Alexa gives the
+            command to the skill that is playing.
         """
         if self._intents is None:
             try:
@@ -138,7 +142,7 @@ class CompanionSkillApi:
             if intent.get("intent") != intent_name:
                 continue
             if utterances := cast("list[str]", intent.get("utterances") or []):
-                if self._invocation_name:
+                if with_invocation_name and self._invocation_name:
                     return f"{self._invocation_name.strip()} {utterances[0]}".strip()
                 return utterances[0]
         return default

@@ -34,6 +34,10 @@
         "pt-BR": "Portuguese (Brazil)",
         "nl-NL": "Dutch (Netherlands)"
       }
+    },
+    "skill_id": {
+      "label": "Alexa skill ID",
+      "description": "Opens the companion skill by its ID (amzn1.ask.skill...) instead of by the name \"music assistant\". Set it when your skill has another invocation name. Leave empty to use the voice command."
     }
   },
   "setup_flow": {
