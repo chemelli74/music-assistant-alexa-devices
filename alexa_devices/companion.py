@@ -100,8 +100,8 @@ class CompanionSkillApi:
         """
         Push a stream URL and its metadata to the skill.
 
-        :param payload: streamUrl/title/artist/album/imageUrl, optionally playerId and
-            canSkipSpeech.
+        :param payload: streamUrl/title/artist/album/imageUrl, optionally playerId,
+            canSkipSpeech and track timing (queueItemId, durationMs, elapsedMs).
         """
         return parse_json_object(await self.request("/ma/push-url", json_data=payload))
 

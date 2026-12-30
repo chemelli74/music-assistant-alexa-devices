@@ -89,6 +89,50 @@ async def test_play_media_pushes_url_and_opens_skill(
     assert player.playback_state == PlaybackState.PLAYING
 
 
+async def test_play_media_pushes_track_timing(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """Track duration, position and queue item id reach the skill on play."""
+    await player.play_media(
+        PlayerMedia(
+            uri="x",
+            title="Song",
+            duration=350.133,
+            elapsed_time=22.175,
+            queue_item_id="queue-item-1",
+        )
+    )
+
+    assert skill_api.requests == [
+        (
+            "/ma/push-url",
+            {
+                "streamUrl": STREAM_URL,
+                "title": "Song",
+                "artist": None,
+                "album": None,
+                "imageUrl": None,
+                "playerId": SERIAL,
+                "canSkipSpeech": True,
+                "queueItemId": "queue-item-1",
+                "durationMs": 350133,
+                "elapsedMs": 22175,
+            },
+        )
+    ]
+
+
+async def test_play_media_radio_omits_duration_but_keeps_position(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """A live radio stream has no duration, but its elapsed time is still pushed."""
+    await player.play_media(PlayerMedia(uri="x", title="Radio Song", elapsed_time=12.5))
+
+    body = skill_api.requests[0][1] or {}
+    assert "durationMs" not in body
+    assert body["elapsedMs"] == 12500
+
+
 async def test_play_media_on_open_screen_skips_voice_command(
     player: AlexaDevicesPlayer, skill_api: FakeSkillApi
 ) -> None:
@@ -326,6 +370,45 @@ async def test_metadata_update_pushes_each_change_once(
     assert [(body["title"], body["artist"]) for _, body in skill_api.requests if body] == [
         ("A-B", "C"),
         ("A", "B-C"),
+    ]
+
+
+async def test_metadata_update_pushes_track_timing(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """Timing changes on the next track in a flow stream reach the skill."""
+    await player.play_media(PlayerMedia(uri="x", title="First"))
+    skill_api.requests.clear()
+    mass = cast("Any", player.provider).mass
+    mass.create_task.reset_mock()
+    attached = MagicMock(
+        current_media=PlayerMedia(
+            uri="x",
+            title="Second",
+            duration=220.5,
+            elapsed_time=10.0,
+            queue_item_id="queue-item-2",
+        )
+    )
+    with patch.object(AlexaDevicesPlayer, "player", new_callable=PropertyMock) as attached_player:
+        attached_player.return_value = attached
+        player.on_player_media_updated()
+    await cast("Coroutine[Any, Any, None]", mass.create_task.call_args.args[0])
+
+    assert skill_api.requests == [
+        (
+            "/ma/push-url",
+            {
+                "streamUrl": STREAM_URL,
+                "title": "Second",
+                "artist": None,
+                "album": None,
+                "imageUrl": None,
+                "queueItemId": "queue-item-2",
+                "durationMs": 220500,
+                "elapsedMs": 10000,
+            },
+        )
     ]
 
 
