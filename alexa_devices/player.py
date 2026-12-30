@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import aiohttp
 from aioamazondevices.exceptions import CannotConnect, CannotRetrieveData
@@ -116,6 +116,7 @@ class AlexaDevicesPlayer(PlayerProtocol):
             "imageUrl": media.image_url,
             "playerId": self._skill_player_id,
             "canSkipSpeech": True,
+            **self._track_timing(media),
         }
         async with self._skill_request_lock:
             answer = await self._alexa.companion.push_url(payload)
@@ -137,6 +138,30 @@ class AlexaDevicesPlayer(PlayerProtocol):
         self._attr_current_media = media
         self.update_state()
 
+    def _track_timing(self, media: PlayerMedia) -> dict[str, Any]:
+        """
+        Return the queue item, duration and elapsed time of the media for the skill.
+
+        In flow mode the Echo plays one endless stream: the skill cannot read a
+        track's duration or position from it, so MA tells it.
+
+        :param media: The media the skill is told about.
+        """
+        timing: dict[str, Any] = {}
+        if media.queue_item_id:
+            timing["queueItemId"] = media.queue_item_id
+        if media.duration:
+            timing["durationMs"] = int(media.duration * 1000)
+        if media.elapsed_time is not None:
+            elapsed: float = media.elapsed_time
+            if (
+                self.playback_state == PlaybackState.PLAYING
+                and (corrected := getattr(media, "corrected_elapsed_time", None)) is not None
+            ):
+                elapsed = corrected
+            timing["elapsedMs"] = int(elapsed * 1000)
+        return timing
+
     def on_player_media_updated(self) -> None:
         """Push updated metadata (e.g. next track in the flow stream) to the skill."""
         if self._last_stream_url is None or self.player is None:
@@ -149,13 +174,14 @@ class AlexaDevicesPlayer(PlayerProtocol):
             "artist": media.artist,
             "album": media.album,
             "imageUrl": media.image_url,
+            **self._track_timing(media),
         }
         self.mass.create_task(
             self._upload_metadata(payload),
             task_name=f"alexa_devices_upload_metadata_{self.protocol_id}",
         )
 
-    async def _upload_metadata(self, payload: dict[str, str | None]) -> None:
+    async def _upload_metadata(self, payload: dict[str, Any]) -> None:
         """Push metadata in order with the other skill requests, skipping stale or sent ones."""
         checksum = tuple(payload.values())
         async with self._skill_request_lock:
