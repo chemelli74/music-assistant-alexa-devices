@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Coroutine, Iterator
+from dataclasses import replace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -132,7 +133,7 @@ async def test_load_uses_stored_login(
 
 @pytest.mark.usefixtures("amazon_api")
 async def test_only_skill_capable_devices_become_players(provider: AlexaDevicesProvider) -> None:
-    """Speaker groups and devices without the music skill capability are skipped."""
+    """Devices without voice control or the music skill capability are skipped."""
     await provider.handle_async_init()
     await provider.loaded_in_mass()
     await provider.discover_players()
@@ -144,6 +145,30 @@ async def test_only_skill_capable_devices_become_players(provider: AlexaDevicesP
         for call in provider.mass.players.register.await_args_list  # type: ignore[attr-defined]
     ]
     assert registered == [SERIAL]
+
+
+async def test_discover_group_with_online_member(
+    provider: AlexaDevicesProvider, amazon_api: MagicMock
+) -> None:
+    """Register a WHA group and refresh its availability from its members."""
+    devices = amazon_api.get_devices_data.return_value
+    group = replace(
+        devices[GROUP_SERIAL],
+        device_family="WHA",
+        device_cluster_members={GROUP_SERIAL: None, SERIAL: None, "UNKNOWN": None},
+        online=False,
+    )
+    devices[GROUP_SERIAL] = group
+    await provider.handle_async_init()
+    await provider.discover_players()
+
+    player = provider.get_protocol(GROUP_SERIAL)
+    assert isinstance(player, AlexaDevicesPlayer)
+    assert player.available is True
+
+    devices[SERIAL] = replace(devices[SERIAL], online=False)
+    player.update_device(group)
+    assert player.available is False
 
 
 async def test_pushed_volume_reaches_player(

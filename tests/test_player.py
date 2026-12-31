@@ -5,13 +5,19 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Coroutine, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 from aioamazondevices.exceptions import CannotConnect, CannotRetrieveData
-from aioamazondevices.structures import AmazonMediaControls, AmazonMediaState, AmazonVolumeState
+from aioamazondevices.structures import (
+    AmazonMediaControls,
+    AmazonMediaState,
+    AmazonSequenceType,
+    AmazonVolumeState,
+)
 from music_assistant_models.enums import PlaybackState
 from music_assistant_models.errors import PlayerCommandFailed
 from music_assistant_models.player import PlayerMedia
@@ -87,6 +93,24 @@ async def test_play_media_pushes_url_and_opens_skill(
     ]
     _amazon_api(player).call_alexa_text_command.assert_awaited_once_with(player.device, command)
     assert player.playback_state == PlaybackState.PLAYING
+
+
+async def test_play_media_targets_group_once(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """Send the stream to the companion skill and open it on the group as a whole."""
+    player.device = replace(player.device, device_family="WHA")
+    api = _amazon_api(player)
+    send_message = AsyncMock()
+    api.configure_mock(**{"_sequence_handler.send_message": send_message})
+
+    await player.play_media(PlayerMedia(uri="x", title="Song"))
+
+    assert skill_api.paths == ["/ma/push-url"]
+    send_message.assert_awaited_once_with(
+        player.device, AmazonSequenceType.TextCommand, "ask music assistant to play audio"
+    )
+    api.call_alexa_text_command.assert_not_awaited()
 
 
 async def test_play_media_on_open_screen_skips_voice_command(

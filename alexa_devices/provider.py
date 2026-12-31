@@ -35,6 +35,7 @@ from .constants import (
     CONF_LOGIN_DATA,
     DEFAULT_API_URL,
     DEFAULT_LANGUAGE,
+    DEVICE_FAMILY_WHA,
     DEVICES_REFRESH_INTERVAL,
 )
 from .player import AlexaDevicesPlayer
@@ -220,6 +221,18 @@ class AlexaDevicesProvider(PlayerProvider):
             if media_state := media_states.get(player.protocol_id):
                 player.update_media(media_state)
 
+    def is_group_member_online(self, group: AmazonDevice) -> bool:
+        """
+        Return whether a known member of the speaker group is online.
+
+        :param group: The speaker group, whose own serial can appear in its member list.
+        """
+        return any(
+            member.online
+            for serial in group.device_cluster_members
+            if serial != group.serial_number and (member := self._devices.get(serial)) is not None
+        )
+
     def _players(self) -> list[AlexaDevicesPlayer]:
         """Return the players of this provider that the server holds."""
         return [player for player in self.protocols if isinstance(player, AlexaDevicesPlayer)]
@@ -227,5 +240,6 @@ class AlexaDevicesProvider(PlayerProvider):
 
 def _is_supported(device: AmazonDevice) -> bool:
     """Return if the companion skill can stream on this device."""
-    # speaker groups are excluded: a voice command goes out to each member on its own
-    return device.voice_control_supported and CAPABILITY_MUSIC_SKILL in device.capabilities
+    return CAPABILITY_MUSIC_SKILL in device.capabilities and (
+        device.voice_control_supported or device.device_family == DEVICE_FAMILY_WHA
+    )
