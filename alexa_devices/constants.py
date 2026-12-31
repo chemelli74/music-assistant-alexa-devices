@@ -17,6 +17,7 @@ DEFAULT_LANGUAGE: Final[str] = "en-US"
 
 # the capability the companion skill needs to stream on a device
 CAPABILITY_MUSIC_SKILL: Final[str] = "MUSIC_SKILL"
+DEVICE_FAMILY_WHA: Final[str] = "WHA"
 
 # devices list/online state only changes rarely, push events cover media + volume
 DEVICES_REFRESH_INTERVAL: Final[int] = 300

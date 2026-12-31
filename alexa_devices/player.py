@@ -8,14 +8,19 @@ from typing import TYPE_CHECKING
 
 import aiohttp
 from aioamazondevices.exceptions import CannotConnect, CannotRetrieveData
-from aioamazondevices.structures import AmazonMediaControls
+from aioamazondevices.structures import AmazonMediaControls, AmazonSequenceType
 from music_assistant_models.enums import IdentifierType, PlaybackState, PlayerFeature
 from music_assistant_models.errors import ActionUnavailable, PlayerCommandFailed
 from music_assistant_models.player import DeviceInfo
 
 from music_assistant.models.player_protocol import PlayerProtocol
 
-from .constants import ALEXA_LANGUAGE_COMMANDS, CONF_ALEXA_LANGUAGE, DEFAULT_LANGUAGE
+from .constants import (
+    ALEXA_LANGUAGE_COMMANDS,
+    CONF_ALEXA_LANGUAGE,
+    DEFAULT_LANGUAGE,
+    DEVICE_FAMILY_WHA,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable
@@ -53,7 +58,7 @@ class AlexaDevicesPlayer(PlayerProtocol):
             PlayerFeature.VOLUME_SET,
             PlayerFeature.PAUSE,
         }
-        self._attr_available = device.online
+        self._attr_available = self._device_available()
         self._attr_device_info = DeviceInfo(
             model=device.model or device.device_type,
             manufacturer=device.manufacturer or "Amazon",
@@ -129,7 +134,7 @@ class AlexaDevicesPlayer(PlayerProtocol):
             command = ALEXA_LANGUAGE_COMMANDS.get(
                 language, ALEXA_LANGUAGE_COMMANDS[DEFAULT_LANGUAGE]
             )
-            await self._alexa_call(self._alexa.api.call_alexa_text_command(self.device, command))
+            await self._send_text_command(command)
 
         self._attr_elapsed_time = 0
         self._attr_elapsed_time_last_updated = time.time()
@@ -178,7 +183,7 @@ class AlexaDevicesPlayer(PlayerProtocol):
             self._attr_available = False
         else:
             self.device = device
-            self._attr_available = device.online
+            self._attr_available = self._device_available()
             self._attr_name = device.account_name
         self.update_state()
 
@@ -215,7 +220,32 @@ class AlexaDevicesPlayer(PlayerProtocol):
     async def _run_intent(self, intent_name: str, default: str) -> None:
         """Ask the device by voice command to run a companion skill intent."""
         command = await self._alexa.companion.get_intent_utterance(intent_name, default)
-        await self._alexa_call(self._alexa.api.call_alexa_text_command(self.device, command))
+        await self._send_text_command(command)
+
+    def _device_available(self) -> bool:
+        """Return availability, allowing for groups reported offline by Amazon."""
+        return self.device.online or (
+            self.device.device_family == DEVICE_FAMILY_WHA
+            and self._alexa.is_group_member_online(self.device)
+        )
+
+    async def _send_text_command(self, command: str) -> None:
+        """
+        Send a skill command to an Echo or to a whole speaker group once.
+
+        :param command: The localized Alexa text command.
+        """
+        api = self._alexa.api
+        if self.device.device_family == DEVICE_FAMILY_WHA:
+            # The public helper fans out to members. Address the group through the same
+            # rate-limited sequence queue so Alexa starts one synchronized session.
+            await self._alexa_call(
+                api._sequence_handler.send_message(  # noqa: SLF001
+                    self.device, AmazonSequenceType.TextCommand, command
+                )
+            )
+            return
+        await self._alexa_call(api.call_alexa_text_command(self.device, command))
 
     async def _send_to_open_screen(self, command: str) -> bool:
         """Send pause/resume to the skill's open screen; return True if the screen handled it."""

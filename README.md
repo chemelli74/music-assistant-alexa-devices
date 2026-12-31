@@ -26,8 +26,9 @@ Marketplace in the app. It is experimental.
    protected, its username and password.
 4. Pick the language of the voice command that opens the skill on your devices.
 
-Every Echo that can run the skill becomes a player. Speaker groups are left out, because Amazon
-sends a voice command to each member on its own.
+Every Echo that can run the skill becomes a player. Alexa Multi-Room Music groups that advertise
+the music skill capability also appear as players. Select the group to start synchronized playback
+through the companion skill.
 
 ## What it does
 
