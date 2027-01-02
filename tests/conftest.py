@@ -69,6 +69,8 @@ class FakeSkillApi:
     control_answer: str = '{"status": "ok", "pageLive": true}'
     control_status: int = 200
     intents: dict[str, Any] | list[Any] = field(default_factory=dict)
+    # the /alexa/playback-state answer; None answers 404, like an older skill
+    playback_state: dict[str, Any] | None = None
     requests: list[tuple[str, dict[str, Any] | None]] = field(default_factory=list)
 
     @property
@@ -97,7 +99,14 @@ async def skill_api(
         state["api"].requests.append((request.path, None))
         return web.json_response(state["api"].intents)
 
+    async def playback_state(request: web.Request) -> web.Response:
+        state["api"].requests.append((request.path, dict(request.query)))
+        if state["api"].playback_state is None:
+            return web.Response(status=404)
+        return web.json_response(state["api"].playback_state)
+
     app.router.add_post("/ma/push-url", push_url)
+    app.router.add_get("/alexa/playback-state", playback_state)
     app.router.add_post("/ma/control", control)
     app.router.add_get("/alexa/intents", intents)
     server = await aiohttp_server(app)

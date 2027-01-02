@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Coroutine, Iterator
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -357,3 +358,96 @@ async def test_metadata_of_replaced_stream_is_dropped(
     await upload
 
     assert skill_api.requests == []
+
+
+def _report(activity: str = "PLAYING", offset_ms: int = 95_000, age: float = 0.0) -> dict[str, Any]:
+    """Return a playback-state answer of the skill for the current stream."""
+    return {
+        "current": True,
+        "activity": activity,
+        "offsetMs": offset_ms,
+        "ageSeconds": age,
+        "observedAt": time.time() - age,
+    }
+
+
+async def test_poll_takes_position_from_the_echo(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """The position the Echo reported to the skill replaces the clock from play_media."""
+    await player.play_media(PlayerMedia(uri="x", title="Song"))
+    skill_api.playback_state = _report(offset_ms=934_000)
+
+    await player.poll()
+
+    assert player.elapsed_time is not None
+    assert 934 <= player.elapsed_time < 937
+    assert player.playback_state == PlaybackState.PLAYING
+    assert ("/alexa/playback-state", {"player_id": SERIAL}) in skill_api.requests
+
+
+async def test_poll_takes_pause_from_the_echo(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """A pause the Echo reports (e.g. Alexa listening) shows in MA with a reliable position."""
+    await player.play_media(PlayerMedia(uri="x", title="Song"))
+    skill_api.playback_state = _report(activity="PAUSED", offset_ms=12_000)
+
+    await player.poll()
+
+    assert player.playback_state == PlaybackState.PAUSED
+    assert player.paused_position_reliable
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        pytest.param({**_report(), "current": False}, id="older_stream"),
+        pytest.param({**_report(), "activity": "FINISHED"}, id="finished"),
+        pytest.param({**_report(), "offsetMs": "x"}, id="bad_offset"),
+        pytest.param(_report(age=3600), id="observed_before_last_command"),
+    ],
+)
+async def test_poll_ignores_reports_it_cannot_use(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi, report: dict[str, Any]
+) -> None:
+    """Reports of another stream, of the end, malformed or older than MA's command are dropped."""
+    await player.play_media(PlayerMedia(uri="x", title="Song"))
+    skill_api.playback_state = report
+
+    await player.poll()
+
+    assert player.elapsed_time is not None
+    assert player.elapsed_time < 5
+
+
+async def test_poll_does_nothing_when_stopped(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """A player MA stopped doesn't ask the skill."""
+    await player.stop()
+
+    await player.poll()
+
+    assert "/alexa/playback-state" not in skill_api.paths
+
+
+async def test_poll_backs_off_from_a_skill_without_playback_state(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """An older skill (404) is not asked again on the next poll."""
+    await player.play_media(PlayerMedia(uri="x", title="Song"))
+
+    await player.poll()
+    await player.poll()
+
+    assert skill_api.paths.count("/alexa/playback-state") == 1
+
+
+async def test_poll_interval_is_short_while_playing(player: AlexaDevicesPlayer) -> None:
+    """The position is polled often while playing, rarely while idle."""
+    idle = player.poll_interval
+    await player.play_media(PlayerMedia(uri="x", title="Song"))
+
+    assert player.poll_interval == 5
+    assert idle > 5

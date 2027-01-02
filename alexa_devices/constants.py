@@ -33,3 +33,10 @@ ALEXA_LANGUAGE_COMMANDS: Final[dict[str, str]] = {
     "pt-BR": "peça ao music assistant para reproduzir áudio",
     "nl-NL": "speel music assistant",
 }
+
+# Alexa pauses skill audio for every voice request and resumes it by itself, and the Echo
+# can reconnect to the flow stream, so it drifts from a clock started at play_media: while
+# playing or paused, the position the Echo reported to the skill is polled this often
+POSITION_POLL_INTERVAL: Final[int] = 5
+# a skill API without the playback state (or unreachable) is asked again only after this
+PLAYBACK_STATE_RETRY_DELAY: Final[int] = 60

@@ -10,12 +10,15 @@ This is the same contract the ``alexa`` provider uses, so both work with one ski
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import TYPE_CHECKING, Any, cast
 
 import aiohttp
 import meteorjson
 from music_assistant_models.errors import ActionUnavailable
 from yarl import URL
+
+from .constants import PLAYBACK_STATE_RETRY_DELAY
 
 if TYPE_CHECKING:
     from logging import Logger
@@ -61,6 +64,8 @@ class CompanionSkillApi:
         self._intents: list[dict[str, Any]] | None = None
         self._invocation_name: str | None = None
         self._intents_lock = asyncio.Lock()
+        # loop time before which the playback state is not asked for again
+        self._playback_state_retry_at = 0.0
 
     async def request(
         self,
@@ -68,6 +73,7 @@ class CompanionSkillApi:
         method: str = "POST",
         json_data: dict[str, Any] | None = None,
         timeout: int = 10,
+        quiet: bool = False,  # noqa: FBT001, FBT002 - an option, not a mode
     ) -> str:
         """
         Send a request to the companion skill API and return the response text.
@@ -76,8 +82,37 @@ class CompanionSkillApi:
         :param method: HTTP method; GET sends json_data as query params.
         :param json_data: Optional JSON payload (or query params for GET).
         :param timeout: Timeout in seconds for the request.
+        :param quiet: Log a failed request at debug level, for requests that poll.
         """
         url = f"{self._api_url}/{endpoint.lstrip('/')}"
+        try:
+            return await self._request_once(method, url, json_data, timeout, quiet=quiet)
+        except (aiohttp.ServerDisconnectedError, aiohttp.ClientOSError) as err:
+            if isinstance(err, aiohttp.ClientConnectorError):
+                raise
+            # the skill server may close a pooled keep-alive connection while it is idle,
+            # and aiohttp does not retry a POST on a fresh one by itself
+            self._logger.debug("Retrying request to the skill on a fresh connection: %s", err)
+            return await self._request_once(method, url, json_data, timeout, quiet=quiet)
+
+    async def _request_once(
+        self,
+        method: str,
+        url: str,
+        json_data: dict[str, Any] | None,
+        timeout: int,
+        *,
+        quiet: bool,
+    ) -> str:
+        """
+        Send one request to the companion skill API and return the response text.
+
+        :param method: HTTP method; GET sends json_data as query params.
+        :param url: Full URL of the endpoint.
+        :param json_data: Optional JSON payload (or query params for GET).
+        :param timeout: Timeout in seconds for the request.
+        :param quiet: Log a failed request at debug level.
+        """
         is_get = method.upper() == "GET"
         async with self._http_session.request(
             method.upper(),
@@ -92,7 +127,7 @@ class CompanionSkillApi:
                 # the api url may hold a user and password, the reply may echo them
                 safe_url = URL(url).with_user(None)
                 msg = f"Failed API request to {safe_url}: Status code: {resp.status}"
-                self._logger.error(msg)
+                self._logger.log(logging.DEBUG if quiet else logging.ERROR, msg)
                 raise ActionUnavailable(msg)
             return resp_text
 
@@ -119,6 +154,28 @@ class CompanionSkillApi:
                 timeout=5,
             )
         )
+
+    async def get_playback_state(self, player_id: str) -> dict[str, Any] | None:
+        """
+        Return what the Echo last reported to the skill for this player, or None.
+
+        Quiet, as it runs on every poll: None when the skill can't be reached, answers
+        with an error or has no playback state (an older skill), and then it is not asked
+        again for a while.
+
+        :param player_id: The player the skill knows the Echo by.
+        """
+        loop = asyncio.get_running_loop()
+        if loop.time() < self._playback_state_retry_at:
+            return None
+        try:
+            text = await self.request(
+                "/alexa/playback-state", "GET", {"player_id": player_id}, timeout=5, quiet=True
+            )
+        except ActionUnavailable, aiohttp.ClientError, TimeoutError:
+            self._playback_state_retry_at = loop.time() + PLAYBACK_STATE_RETRY_DELAY
+            return None
+        return parse_json_object(text) or None
 
     async def get_intent_utterance(self, intent_name: str, default: str) -> str:
         """
