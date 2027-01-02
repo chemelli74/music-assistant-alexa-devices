@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Coroutine, Iterator
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -298,9 +299,14 @@ def _report_metadata(
     player: AlexaDevicesPlayer, title: str, artist: str
 ) -> Coroutine[Any, Any, None]:
     """Report new metadata on the attached player and return the upload it starts."""
+    return _report_media(player, PlayerMedia(uri="x", title=title, artist=artist))
+
+
+def _report_media(player: AlexaDevicesPlayer, media: PlayerMedia) -> Coroutine[Any, Any, None]:
+    """Report new media on the attached player and return the upload it starts, if any."""
     mass = cast("Any", player.provider).mass
     mass.create_task.reset_mock()
-    attached = MagicMock(current_media=PlayerMedia(uri="x", title=title, artist=artist))
+    attached = MagicMock(player_id=SERIAL, current_media=media)
     with patch.object(AlexaDevicesPlayer, "player", new_callable=PropertyMock) as attached_player:
         attached_player.return_value = attached
         player.on_player_media_updated()
@@ -357,3 +363,132 @@ async def test_metadata_of_replaced_stream_is_dropped(
     await upload
 
     assert skill_api.requests == []
+
+
+def _pushed(skill_api: FakeSkillApi) -> dict[str, Any]:
+    """Return the body of the last /ma/push-url request."""
+    path, body = skill_api.requests[-1]
+    assert path == "/ma/push-url"
+    assert body is not None
+    return body
+
+
+async def test_new_track_carries_its_queue_item_and_timing(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """A new track tells the skill its queue item, duration and position in the item."""
+    await player.play_media(
+        PlayerMedia(uri="x", title="t", queue_item_id="item-2", duration=225, elapsed_time=42)
+    )
+
+    body = _pushed(skill_api)
+    assert body["queueItemId"] == "item-2"
+    assert body["durationMs"] == 225000
+    assert body["elapsedMs"] == 42000
+
+
+async def test_media_outside_a_queue_sends_no_timing(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """Media without a queue item, duration or position sends the same fields as before."""
+    await player.play_media(PlayerMedia(uri="x", title="t"))
+
+    assert not {"queueItemId", "durationMs", "elapsedMs"} & _pushed(skill_api).keys()
+
+
+async def test_metadata_upload_names_its_player_and_carries_timing(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """A track change in the flow stream tells the skill which Echo it is for, and its timing."""
+    await player.play_media(PlayerMedia(uri="x", title="Song"))
+
+    await _report_media(
+        player,
+        PlayerMedia(uri="y", title="Next", queue_item_id="item-2", duration=180, elapsed_time=3),
+    )
+
+    body = _pushed(skill_api)
+    assert body["playerId"] == SERIAL
+    assert body["queueItemId"] == "item-2"
+    assert body["durationMs"] == 180000
+    assert body["elapsedMs"] == 3000
+
+
+async def test_radio_song_gets_its_own_position(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """A radio song with a duration is at its own position, not at how long the station played."""
+    await player.play_media(PlayerMedia(uri="x", title="Station"))
+
+    await _report_media(
+        player,
+        PlayerMedia(uri="r", title="Song", queue_item_id="item-2", duration=200, elapsed_time=12),
+    )
+
+    body = _pushed(skill_api)
+    assert body["durationMs"] == 200000
+    assert body["elapsedMs"] == 12000
+
+
+@pytest.mark.parametrize(
+    ("state", "low", "high"),
+    [
+        pytest.param(PlaybackState.PLAYING, 14900, 15500, id="playing"),
+        pytest.param(PlaybackState.PAUSED, 10000, 10000, id="paused"),
+    ],
+)
+async def test_position_runs_on_only_while_playing(
+    player: AlexaDevicesPlayer,
+    skill_api: FakeSkillApi,
+    state: PlaybackState,
+    low: int,
+    high: int,
+) -> None:
+    """While the Echo plays, the position is carried forward from when it was last updated."""
+    await player.play_media(PlayerMedia(uri="x", title="Song"))
+    media = PlayerMedia(
+        uri="y",
+        title="t",
+        queue_item_id="item-2",
+        duration=225,
+        elapsed_time=10,
+        elapsed_time_last_updated=time.time() - 5,
+    )
+
+    with patch.object(
+        AlexaDevicesPlayer, "playback_state", new_callable=PropertyMock, return_value=state
+    ):
+        await _report_media(player, media)
+
+    assert low <= _pushed(skill_api)["elapsedMs"] <= high
+
+
+async def test_same_metadata_for_a_new_queue_item_is_uploaded_again(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """A track queued twice in a row is a new item: its timing starts over, so it is sent."""
+    await player.play_media(PlayerMedia(uri="x", title="Song"))
+    skill_api.requests.clear()
+
+    await _report_media(player, PlayerMedia(uri="y", title="Same", queue_item_id="item-2"))
+    await _report_media(player, PlayerMedia(uri="y", title="Same", queue_item_id="item-2"))
+    assert len(skill_api.requests) == 1
+
+    await _report_media(player, PlayerMedia(uri="y", title="Same", queue_item_id="item-3"))
+    assert len(skill_api.requests) == 2
+
+
+async def test_moving_position_alone_is_not_uploaded_again(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """The same queue item at a later position is no new metadata for the skill."""
+    await player.play_media(PlayerMedia(uri="x", title="Song"))
+    skill_api.requests.clear()
+
+    for elapsed in (3, 8):
+        await _report_media(
+            player,
+            PlayerMedia(uri="y", title="Same", queue_item_id="item-2", elapsed_time=elapsed),
+        )
+
+    assert len(skill_api.requests) == 1

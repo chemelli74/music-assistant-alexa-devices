@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import aiohttp
 from aioamazondevices.exceptions import CannotConnect, CannotRetrieveData
@@ -116,6 +116,7 @@ class AlexaDevicesPlayer(PlayerProtocol):
             "imageUrl": media.image_url,
             "playerId": self._skill_player_id,
             "canSkipSpeech": True,
+            **self._track_timing(media),
         }
         async with self._skill_request_lock:
             answer = await self._alexa.companion.push_url(payload)
@@ -143,21 +144,31 @@ class AlexaDevicesPlayer(PlayerProtocol):
             return
         if (media := self.player.current_media) is None:
             return
-        payload = {
+        payload: dict[str, Any] = {
             "streamUrl": self._last_stream_url,
             "title": media.title,
             "artist": media.artist,
             "album": media.album,
             "imageUrl": media.image_url,
         }
+        # the queue item makes the same track queued twice in a row a new upload
+        checksum = (*payload.values(), media.queue_item_id)
+        payload["playerId"] = self._skill_player_id
+        payload |= self._track_timing(media)
         self.mass.create_task(
-            self._upload_metadata(payload),
+            self._upload_metadata(payload, checksum),
             task_name=f"alexa_devices_upload_metadata_{self.protocol_id}",
         )
 
-    async def _upload_metadata(self, payload: dict[str, str | None]) -> None:
-        """Push metadata in order with the other skill requests, skipping stale or sent ones."""
-        checksum = tuple(payload.values())
+    async def _upload_metadata(
+        self, payload: dict[str, Any], checksum: tuple[str | None, ...]
+    ) -> None:
+        """
+        Push metadata in order with the other skill requests, skipping stale or sent ones.
+
+        :param payload: The metadata for the skill's /ma/push-url.
+        :param checksum: What makes this metadata new: everything but its moving position.
+        """
         async with self._skill_request_lock:
             # a newer play_media replaced the stream this metadata belongs to
             if payload["streamUrl"] != self._last_stream_url:
@@ -232,6 +243,31 @@ class AlexaDevicesPlayer(PlayerProtocol):
                 return False
         # pageLive: true means the skill took the command over
         return bool(answer.get("pageLive"))
+
+    def _track_timing(self, media: PlayerMedia) -> dict[str, Any]:
+        """
+        Return the queue item, duration and elapsed time of the media, for the skill to show.
+
+        :param media: The media the skill is told about.
+        """
+        # In flow mode the Echo plays one endless stream: the skill can't read a track's
+        # duration or position from it, so MA tells it.
+        timing: dict[str, Any] = {}
+        if media.queue_item_id:
+            timing["queueItemId"] = media.queue_item_id
+        if media.duration:
+            timing["durationMs"] = int(media.duration * 1000)
+        # The media's own position: for a radio song with a duration it is the position in
+        # that song, not how long the station has played (which the queue's elapsed time is).
+        if media.elapsed_time is not None:
+            elapsed: float = media.elapsed_time
+            if (
+                self.playback_state == PlaybackState.PLAYING
+                and (corrected := media.corrected_elapsed_time) is not None
+            ):
+                elapsed = corrected
+            timing["elapsedMs"] = int(elapsed * 1000)
+        return timing
 
     @property
     def _skill_player_id(self) -> str:
