@@ -104,7 +104,6 @@ async def test_play_media_on_open_screen_skips_voice_command(
     ("method", "intent", "utterance"),
     [
         pytest.param("pause", "AMAZON.PauseIntent", "pause", id="pause"),
-        pytest.param("play", "AMAZON.ResumeIntent", "resume", id="resume"),
     ],
 )
 async def test_pause_resume_without_open_screen_use_skill_intent(
@@ -357,3 +356,62 @@ async def test_metadata_of_replaced_stream_is_dropped(
     await upload
 
     assert skill_api.requests == []
+
+
+async def test_resume_without_open_screen_reopens_skill(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """A closed screen resumes by opening the skill on the last stream, not by "resume"."""
+    # the skill keeps its screen open, but the screen closed during the pause
+    skill_api.push_answer = CLOSED_SCREEN
+    skill_api.control_answer = CLOSED_SCREEN
+    skill_api.intents = {
+        "invocationName": "music assistant",
+        "intents": [{"intent": "AMAZON.ResumeIntent", "utterances": ["resume"]}],
+    }
+    await player.play_media(PlayerMedia(uri="x", title="Song"))
+    await player.pause()
+    skill_api.requests.clear()
+    _amazon_api(player).call_alexa_text_command.reset_mock()
+
+    await player.play()
+
+    pushes = [body for path, body in skill_api.requests if path == "/ma/push-url"]
+    assert len(pushes) == 1
+    assert pushes[0] is not None
+    assert pushes[0]["streamUrl"] == STREAM_URL
+    assert pushes[0]["title"] == "Song"
+    _amazon_api(player).call_alexa_text_command.assert_awaited_once_with(
+        player.device, "ask music assistant to play audio"
+    )
+    assert player.playback_state == PlaybackState.PLAYING
+
+
+async def test_resume_without_any_stream_uses_skill_intent(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """Without a stream pushed before, resume is still the skill's resume intent."""
+    skill_api.intents = {
+        "invocationName": "music assistant",
+        "intents": [{"intent": "AMAZON.ResumeIntent", "utterances": ["resume"]}],
+    }
+
+    await player.play()
+
+    assert "/ma/push-url" not in skill_api.paths
+    _amazon_api(player).call_alexa_text_command.assert_awaited_once_with(
+        player.device, "music assistant resume"
+    )
+
+
+async def test_resume_after_stop_does_not_reopen_skill(
+    player: AlexaDevicesPlayer, skill_api: FakeSkillApi
+) -> None:
+    """After a stop there is no stream to resume, so the skill is not opened on an old one."""
+    await player.play_media(PlayerMedia(uri="x", title="Song"))
+    await player.stop()
+    skill_api.requests.clear()
+
+    await player.play()
+
+    assert "/ma/push-url" not in skill_api.paths

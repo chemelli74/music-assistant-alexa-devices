@@ -63,6 +63,8 @@ class AlexaDevicesPlayer(PlayerProtocol):
         )
         # stream url of the last play_media, reused by metadata updates
         self._last_stream_url: str | None = None
+        # what the last play_media pushed, pushed again to resume when the screen is closed
+        self._last_play_payload: dict[str, str | bool | None] | None = None
         self._last_meta_checksum: tuple[str | None, ...] | None = None
         # set once the skill shows it keeps its player screen open across commands
         self._skill_keeps_screen_open = False
@@ -81,13 +83,14 @@ class AlexaDevicesPlayer(PlayerProtocol):
         )
         # MA reports metadata to every protocol, also for playback through another one
         self._last_stream_url = None
+        self._last_play_payload = None
         self._attr_current_media = None
         self._attr_playback_state = PlaybackState.IDLE
         self.update_state()
 
     async def play(self) -> None:
         """Handle PLAY command on the player."""
-        if not await self._send_to_open_screen("resume"):
+        if not await self._send_to_open_screen("resume") and not await self._reopen_skill():
             await self._run_intent("AMAZON.ResumeIntent", "resume")
         self._attr_playback_state = PlaybackState.PLAYING
         self.update_state()
@@ -117,19 +120,7 @@ class AlexaDevicesPlayer(PlayerProtocol):
             "playerId": self._skill_player_id,
             "canSkipSpeech": True,
         }
-        async with self._skill_request_lock:
-            answer = await self._alexa.companion.push_url(payload)
-            self._last_stream_url = stream_url
-        # only a skill that keeps its screen open answers with pageLive (true or false)
-        if "pageLive" in answer:
-            self._skill_keeps_screen_open = True
-
-        if not answer.get("pageLive"):
-            language = str(self._alexa.config.get_value(CONF_ALEXA_LANGUAGE) or DEFAULT_LANGUAGE)
-            command = ALEXA_LANGUAGE_COMMANDS.get(
-                language, ALEXA_LANGUAGE_COMMANDS[DEFAULT_LANGUAGE]
-            )
-            await self._alexa_call(self._alexa.api.call_alexa_text_command(self.device, command))
+        await self._push_and_open_skill(payload)
 
         self._attr_elapsed_time = 0
         self._attr_elapsed_time_last_updated = time.time()
@@ -211,6 +202,41 @@ class AlexaDevicesPlayer(PlayerProtocol):
                 else time.time()
             )
         self.update_state()
+
+    async def _push_and_open_skill(self, payload: dict[str, str | bool | None]) -> None:
+        """
+        Push a stream to the skill and open the skill by voice unless its screen takes it.
+
+        :param payload: The stream url and metadata for the skill's /ma/push-url.
+        """
+        async with self._skill_request_lock:
+            answer = await self._alexa.companion.push_url(payload)
+            # set within the lock, so metadata of the stream before never follows this push
+            self._last_stream_url = str(payload["streamUrl"])
+            self._last_play_payload = payload
+        # only a skill that keeps its screen open answers with pageLive (true or false)
+        if "pageLive" in answer:
+            self._skill_keeps_screen_open = True
+
+        if not answer.get("pageLive"):
+            language = str(self._alexa.config.get_value(CONF_ALEXA_LANGUAGE) or DEFAULT_LANGUAGE)
+            command = ALEXA_LANGUAGE_COMMANDS.get(
+                language, ALEXA_LANGUAGE_COMMANDS[DEFAULT_LANGUAGE]
+            )
+            await self._alexa_call(self._alexa.api.call_alexa_text_command(self.device, command))
+
+    async def _reopen_skill(self) -> bool:
+        """
+        Resume by opening the skill on the stream of the last play_media again.
+
+        A generic resume command is taken by whatever audio Alexa played last, which can be
+        another music service, so once the screen is closed the skill is opened again instead.
+        Return False when there is no stream to resume.
+        """
+        if self._last_play_payload is None:
+            return False
+        await self._push_and_open_skill(self._last_play_payload)
+        return True
 
     async def _run_intent(self, intent_name: str, default: str) -> None:
         """Ask the device by voice command to run a companion skill intent."""
