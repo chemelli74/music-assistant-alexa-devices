@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+from unittest.mock import patch
 
+import aiohttp
 import pytest
 from music_assistant_models.errors import ActionUnavailable
 
@@ -61,3 +63,43 @@ async def test_empty_intents_reply_is_cached(skill_api: FakeSkillApi) -> None:
     assert await companion.get_intent_utterance("AMAZON.PauseIntent", "pause") == "pause"
 
     assert skill_api.paths == ["/alexa/intents"]
+
+
+async def test_request_retried_once_on_closed_keepalive(skill_api: FakeSkillApi) -> None:
+    """A pooled connection the skill server closed while idle is retried on a fresh one."""
+    companion = _companion(skill_api)
+    real_request = skill_api.session.request
+    calls = 0
+
+    def flaky_request(*args: object, **kwargs: object) -> object:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise aiohttp.ServerDisconnectedError
+        return real_request(*args, **kwargs)  # type: ignore[arg-type]
+
+    with patch.object(skill_api.session, "request", side_effect=flaky_request):
+        await companion.push_url({"streamUrl": "http://ma/1.mp3"})
+
+    assert calls == 2
+    assert skill_api.paths == ["/ma/push-url"]
+
+
+async def test_unreachable_skill_is_not_retried(skill_api: FakeSkillApi) -> None:
+    """A skill server that can't be reached at all fails at once."""
+    companion = _companion(skill_api, "http://127.0.0.1:9")
+    calls = 0
+    real_request = skill_api.session.request
+
+    def counting_request(*args: object, **kwargs: object) -> object:
+        nonlocal calls
+        calls += 1
+        return real_request(*args, **kwargs)  # type: ignore[arg-type]
+
+    with (
+        patch.object(skill_api.session, "request", side_effect=counting_request),
+        pytest.raises(aiohttp.ClientConnectorError),
+    ):
+        await companion.push_url({"streamUrl": "http://ma/1.mp3"})
+
+    assert calls == 1

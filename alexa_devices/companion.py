@@ -78,6 +78,27 @@ class CompanionSkillApi:
         :param timeout: Timeout in seconds for the request.
         """
         url = f"{self._api_url}/{endpoint.lstrip('/')}"
+        try:
+            return await self._request_once(method, url, json_data, timeout)
+        except (aiohttp.ServerDisconnectedError, aiohttp.ClientOSError) as err:
+            if isinstance(err, aiohttp.ClientConnectorError):
+                raise
+            # the skill server may close a pooled keep-alive connection while it is idle,
+            # and aiohttp does not retry a POST on a fresh one by itself
+            self._logger.debug("Retrying request to the skill on a fresh connection: %s", err)
+            return await self._request_once(method, url, json_data, timeout)
+
+    async def _request_once(
+        self, method: str, url: str, json_data: dict[str, Any] | None, timeout: int
+    ) -> str:
+        """
+        Send one request to the companion skill API and return the response text.
+
+        :param method: HTTP method; GET sends json_data as query params.
+        :param url: Full URL of the endpoint.
+        :param json_data: Optional JSON payload (or query params for GET).
+        :param timeout: Timeout in seconds for the request.
+        """
         is_get = method.upper() == "GET"
         async with self._http_session.request(
             method.upper(),
